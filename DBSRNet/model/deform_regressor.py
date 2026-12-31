@@ -1,7 +1,5 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
-from torchvision.ops.deform_conv import DeformConv2d
 
 
 class deform_fusion(nn.Module):
@@ -48,29 +46,22 @@ class CustomFusion(nn.Module):
 
 
 
-class Pixel_Prediction(nn.Module):  # 双分支是3840+768,resnet50阶段4的六个cnn是5120
+class Pixel_Prediction(nn.Module):
     def __init__(self, inchannels=3840+3840, outchannels=256, d_hidn=1024):
         super().__init__()
         self.down_channel = nn.Conv2d(inchannels, outchannels, kernel_size=1)
         self.conv_attent = nn.Sequential(
-            nn.Conv2d(in_channels=256, out_channels=1, kernel_size=1),
-            nn.Sigmoid()
+            nn.Conv2d(in_channels=outchannels, out_channels=1, kernel_size=1),
+            nn.LogSigmoid()
         )
         self.conv = nn.Sequential(
-            nn.Conv2d(in_channels=256, out_channels=1, kernel_size=1),
+            nn.Conv2d(in_channels=outchannels, out_channels=1, kernel_size=1),
         )
-        self.maxpool = nn.AdaptiveMaxPool2d(1)
-        self.linear = nn.Sequential(
-            nn.Linear(3840, 2048), nn.ReLU(), nn.Dropout(),
-            nn.Linear(2048, 1024), nn.ReLU(),
-            nn.Linear(1024, 1)
-        )
-
 
     def forward(self, f_dis, cnn_dis):
         f_dis = torch.cat((f_dis, cnn_dis), 1)
         f_dis = self.down_channel(f_dis)
-        f = self.conv(f_dis)
-        w = self.conv_attent(f_dis)
-        pred = (f * w).sum(dim=2).sum(dim=2) / w.sum(dim=2).sum(dim=2)
-        return pred
+        scores = self.conv(f_dis).flatten(2)
+        # 归一化 sigmoid 权重，避免权重同时下溢引起除零。
+        weights = self.conv_attent(f_dis).flatten(2).softmax(dim=2)
+        return (scores * weights).sum(dim=2)

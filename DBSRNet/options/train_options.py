@@ -1,19 +1,20 @@
-from .base_options import BaseOptions
+from .base_options import BaseOptions, positive_int
 
 
 class TrainOptions(BaseOptions):
     def initialize(self):
-        BaseOptions.initialize(self)
-        self._parser.add_argument('--n_epoch', type=int, default=201, help='total epoch for training')
-        self._parser.add_argument('--save_interval', type=int, default=2, help='interval for saving models')
-        self._parser.add_argument('--learning_rate', type=float, default=1e-4, help='initial learning rate')
-        self._parser.add_argument('--weight_decay', type=float, default=1e-5, help='weight decay')
-        self._parser.add_argument('--batch_size', type=int, default=8, help='input batch size')
-        self._parser.add_argument('--val_freq', type=int, default=1, help='validation frequency')
-        self._parser.add_argument('--T_max', type=int, default=50, help="cosine learning rate period (iteration)")
-        self._parser.add_argument('--eta_min', type=int, default=0, help="mininum learning rate")
-        self._parser.add_argument('--n_ensemble', type=int, default=20, help='crop method for test: five points crop or nine points crop or random crop for several times')
-        #xinjiade
-        #self._parser.add_argument('--val_file_name', type=str, default='val_score_cviu.txt', help='txt path to save results')
-        
-        self.is_train = True
+        super().initialize()
+        parser = self._parser
+        parser.add_argument('--train_dis_structure_path', '--train_dis_path', required=True)
+        parser.add_argument('--train_list', required=True)
+        parser.add_argument('--val_dis_structure_path', '--val_dis_path', required=True)
+        parser.add_argument('--val_list', required=True)
+        parser.add_argument('--patch_size', type=int, choices=[8, 16], default=16)
+        parser.add_argument('--num_crop', type=positive_int, default=1)
+        parser.add_argument('--n_epoch', type=positive_int, default=200)
+        parser.add_argument('--save_interval', type=positive_int, default=2)
+        parser.add_argument('--val_freq', type=positive_int, default=1)
+        parser.add_argument('--learning_rate', type=float, default=1e-4)
+        parser.add_argument('--weight_decay', type=float, default=1e-5)
+        parser.add_argument('--T_max', type=positive_int, default=50, help='Cosine schedule T_max in iterations')
+        parser.add_argument('--eta_min', type=float, default=0.0)

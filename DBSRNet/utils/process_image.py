@@ -7,59 +7,35 @@ def crop_image(top, left, new_h, new_w, img=None):
     tmp_img = img[ : , : , top: top + new_h, left: left + new_w]
     return tmp_img
 
+_IMAGE_KEYS = ('d_structure_img_org', 'd_lbp_img_org')
+
+
 class RandCrop(object):
     def __init__(self, patch_size, num_crop):
+        if patch_size < 1 or num_crop < 1:
+            raise ValueError("patch_size and num_crop must be positive")
         self.patch_size = patch_size
         self.num_crop = num_crop
-        
+
     def __call__(self, sample):
-        # r_img : C x H x W (numpy)
-        d_structure_img = sample['d_structure_img_org']
-        d_lbp_img = sample['d_lbp_img_org']
-        score = sample['score']
-        d_img_name = sample['d_img_name']
+        _, h, w = sample['d_structure_img_org'].shape
+        side = self.patch_size
+        if min(h, w) < side:
+            raise ValueError(f"{sample['d_img_name']}: image {h}x{w} is too small for crop {side}x{side}")
 
-        c, h, w = d_structure_img.shape
-        new_h = self.patch_size
-        new_w = self.patch_size
-        #ret_r_structure_img = np.zeros((c, self.patch_size, self.patch_size))
-        #print("ret_r_structure_img:",ret_r_structure_img.shape)
-        ret_d_structure_img = np.zeros((c, self.patch_size, self.patch_size))
-        #ret_r_lbp_img = np.zeros((c, self.patch_size, self.patch_size))
-        ret_d_lbp_img = np.zeros((c, self.patch_size, self.patch_size))
-        #print("ret_d_lbp_img:",ret_d_lbp_img.size)
-        for _ in range(self.num_crop):
-            top = np.random.randint(0, h - new_h)
-            left = np.random.randint(0, w - new_w)
-            #tmp_r_structure_img = r_structure_img[:, top: top + new_h, left: left + new_w]
-            #print("tmp_r_structure_img:",tmp_r_structure_img.shape)
-            tmp_d_structure_img = d_structure_img[:, top: top + new_h, left: left + new_w]
-            #tmp_r_lbp_img = r_lbp_img[:, top: top + new_h, left: left + new_w]
-            tmp_d_lbp_img = d_lbp_img[:, top: top + new_h, left: left + new_w]
-            #print("tmp_d_lbp_img:",tmp_d_lbp_img.size)
-
-            #ret_r_structure_img += tmp_r_structure_img
-            #print("1.加成功了")
-            ret_d_structure_img += tmp_d_structure_img
-            #print("2.加成功了")
-            #ret_r_lbp_img += tmp_r_lbp_img
-            #print("3.加成功了")
-            ret_d_lbp_img += tmp_d_lbp_img
-            #print("4.加成功了")
-            #ret_d_img += tmp_d_img
-        #ret_r_structure_img /= self.num_crop
-        ret_d_structure_img /= self.num_crop
-        #ret_r_lbp_img /= self.num_crop
-        ret_d_lbp_img /= self.num_crop
-
-        sample = {
-
-            'd_structure_img_org': ret_d_structure_img,
-
-            'd_lbp_img_org': ret_d_lbp_img,
-            'score': score, 'd_img_name':d_img_name
-        }
-
+        # 所有图像通道共用裁剪坐标，允许裁到最右、最下边界。
+        positions = [(np.random.randint(h - side + 1), np.random.randint(w - side + 1))
+                     for _ in range(self.num_crop)]
+        sample = sample.copy()
+        for key in _IMAGE_KEYS:
+            if key not in sample:
+                continue
+            image = sample[key]
+            if image.shape[-2:] != (h, w):
+                raise ValueError(f"{sample['d_img_name']}: image and LBP sizes differ")
+            crops = [image[:, y:y + side, x:x + side] for y, x in positions]
+            # 多个裁剪分别送入网络，不能直接混合不同位置的像素。
+            sample[key] = crops[0] if self.num_crop == 1 else np.stack(crops)
         return sample
 
 def five_point_crop(idx, d_structure_img, d_lbp_img, config):
@@ -190,51 +166,21 @@ class Normalize(object):
 
 
 class RandHorizontalFlip(object):
-    def __init__(self):
-        pass
-
     def __call__(self, sample):
-        d_structure_img = sample['d_structure_img_org']
-        d_lbp_img = sample['d_lbp_img_org']
-        score = sample['score']
-        d_img_name = sample['d_img_name']
-        prob_lr = np.random.random()
-        # np.fliplr needs HxWxC
-        if prob_lr > 0.5:
-            d_structure_img = np.fliplr(d_structure_img).copy()
-            #r_structure_img = np.fliplr(r_structure_img).copy()
-            d_lbp_img = np.fliplr(d_lbp_img).copy()
-            #r_lbp_img = np.fliplr(r_lbp_img).copy()
-        
-        sample = {
-            #'r_structure_img_org': r_structure_img,
-            'd_structure_img_org': d_structure_img,
-            #'r_lbp_img_org': r_lbp_img,
-            'd_lbp_img_org': d_lbp_img,
-            'score': score, 'd_img_name':d_img_name
-        }
+        if np.random.random() > 0.5:
+            sample = sample.copy()
+            for key in _IMAGE_KEYS:
+                if key in sample:
+                    # CHW 和 NCHW 的最末维都是宽度。
+                    sample[key] = np.flip(sample[key], axis=-1).copy()
         return sample
 
 
 class ToTensor(object):
-    def __init__(self):
-        pass
-
     def __call__(self, sample):
-        d_structure_img = sample['d_structure_img_org']
-        d_lbp_img = sample['d_lbp_img_org']
-        score = sample['score']
-        d_img_name = sample['d_img_name']
-        d_structure_img = torch.from_numpy(d_structure_img).type(torch.FloatTensor)
-        #r_structure_img = torch.from_numpy(r_structure_img).type(torch.FloatTensor)
-        d_lbp_img = torch.from_numpy(d_lbp_img).type(torch.FloatTensor)
-        #r_lbp_img = torch.from_numpy(r_lbp_img).type(torch.FloatTensor)
-        score = torch.from_numpy(score).type(torch.FloatTensor)
-        sample = {
-            #'r_structure_img_org': r_structure_img,
-            'd_structure_img_org': d_structure_img,
-            #'r_lbp_img_org': r_lbp_img,
-            'd_lbp_img_org': d_lbp_img,
-            'score': score, 'd_img_name':d_img_name
-        }
+        sample = sample.copy()
+        for key in _IMAGE_KEYS:
+            if key in sample:
+                sample[key] = torch.from_numpy(np.ascontiguousarray(sample[key], dtype=np.float32))
+        sample['score'] = torch.as_tensor(sample['score'], dtype=torch.float32)
         return sample
